@@ -1,2 +1,112 @@
-# codex_wrapper
-A wrapper for the Codex CLI.  With a Docker environment.
+# Codex Wrapper
+
+A Python wrapper around the Codex CLI with an OpenAI-compatible `/v1/chat/completions` endpoint.
+
+## What this repo provides
+
+- A local Python API to run `codex exec` non-interactively.
+- A FastAPI server that exposes `/v1/chat/completions`.
+- A Docker container that bundles Codex CLI + the API server.
+
+## Quick start (library)
+
+```bash
+pip install -e .
+```
+
+```python
+from codex_wrapper import CodexClient
+from codex_wrapper.models import ChatMessage
+
+client = CodexClient()
+response = client.chat_completions(
+    [ChatMessage(role="user", content="Summarize the repository.")],
+    model="gpt-5.1-codex",
+)
+print(response.choices[0].message.content)
+```
+
+## Quick start (server)
+
+```bash
+uvicorn codex_wrapper.server:app --host 0.0.0.0 --port 8000
+```
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-5.1-codex","messages":[{"role":"user","content":"Explain this repo."}]}'
+```
+
+## Docker
+
+```bash
+docker build -t codex-wrapper .
+
+docker run --rm -p 7080:8000 \
+  -e CODEX_WRAPPER_CODEX_MODEL=gpt-5.1-codex \
+  -e CODEX_WRAPPER_OPENAI_BASE_URL=http://host.docker.internal:8001/v1 \
+  codex-wrapper
+```
+
+Or use docker compose:
+
+```bash
+docker compose up --build
+```
+
+Compose reads `CODEX_WRAPPER_PORT` from `.env` to set the host port (default 7080).
+
+Compose smoke test:
+
+```bash
+docker compose up -d --build
+curl http://localhost:7080/health
+curl http://localhost:7080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Say hi in one sentence."}]}'
+```
+
+## Local vs Docker workspaces
+
+The container expects `/workspaces` and `/shared`, so keep `CODEX_WRAPPER_WORKSPACE_ROOT` and
+`CODEX_WRAPPER_SHARED_WORKSPACE` out of `.env`. For local runs, export them in your shell:
+
+```bash
+export CODEX_WRAPPER_WORKSPACE_ROOT=/absolute/path/to/.workspaces
+export CODEX_WRAPPER_SHARED_WORKSPACE=/absolute/path/to/.shared
+```
+
+## Environment variables
+
+All configuration is environment-driven. Settings are read with the `CODEX_WRAPPER_` prefix.
+
+- `CODEX_WRAPPER_CODEX_BIN` (default: `codex`)
+- `CODEX_WRAPPER_CODEX_MODEL` (default: unset)
+- `CODEX_WRAPPER_CODEX_API_KEY` (forwarded as `CODEX_API_KEY` to Codex CLI)
+- `CODEX_WRAPPER_OPENAI_BASE_URL` (forwarded as `OPENAI_BASE_URL` to Codex CLI)
+- `CODEX_WRAPPER_OPENAI_WIRE_API` (set to `chat` for chat-only endpoints)
+- `CODEX_WRAPPER_CODEX_FULL_AUTO` (default: `false`)
+- `CODEX_WRAPPER_CODEX_SANDBOX` (default: unset)
+- `CODEX_WRAPPER_CODEX_SKIP_GIT_CHECK` (default: `true`)
+- `CODEX_WRAPPER_CODEX_TIMEOUT_S` (default: `900`)
+- `CODEX_WRAPPER_WORKSPACE_ROOT` (default: `/workspaces`)
+- `CODEX_WRAPPER_SHARED_WORKSPACE` (default: `/shared`)
+- `CODEX_WRAPPER_MAX_CONCURRENCY` (default: `1`)
+- `CODEX_WRAPPER_LOG_LEVEL` (default: `INFO`)
+- `CODEX_WRAPPER_LOG_JSON` (default: `false`)
+
+## Behavior notes
+
+- Only `/v1/chat/completions` is implemented.
+- Only text message content is supported.
+- Each request gets its own workspace under `WORKSPACE_ROOT/<trace_id>`.
+- The shared workspace is exposed via `--add-dir` when configured.
+- The server is single-flight (`MAX_CONCURRENCY=1`) for now.
+
+## TODO
+
+- Add auth for the container endpoint.
+- Add concurrency controls beyond single-flight.
+- Add streaming support for `/v1/chat/completions`.
+- Add session/resume support across requests.
