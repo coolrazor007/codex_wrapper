@@ -9,7 +9,7 @@ import httpx
 from codex_wrapper.config import CodexSettings
 from codex_wrapper.models import ChatCompletionChoice, ChatCompletionMessage, ChatCompletionRequest, ChatCompletionResponse, ChatMessage
 from codex_wrapper.prompts import messages_to_prompt
-from codex_wrapper.runner import CodexRunner
+from codex_wrapper.runner import CodexRunner, extract_last_message_from_jsonl
 
 
 class CodexClient:
@@ -28,6 +28,10 @@ class CodexClient:
         prompt = messages_to_prompt(messages)
         result = self.runner.run(prompt, model=model, cwd=cwd, add_dirs=add_dirs)
         content = result.stdout.strip()
+        if self.settings.codex_json_output:
+            parsed = extract_last_message_from_jsonl(result.stdout)
+            if parsed is not None:
+                content = parsed.strip()
         response_model = model or self.settings.codex_model or "codex"
         return ChatCompletionResponse(
             id=f"chatcmpl_{uuid4().hex}",

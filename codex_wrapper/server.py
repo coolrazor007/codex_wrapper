@@ -11,7 +11,7 @@ from codex_wrapper.config import CodexSettings
 from codex_wrapper.logging import configure_logging, logger
 from codex_wrapper.models import ChatCompletionChoice, ChatCompletionMessage, ChatCompletionRequest, ChatCompletionResponse
 from codex_wrapper.prompts import messages_to_prompt
-from codex_wrapper.runner import CodexExecError, CodexRunner
+from codex_wrapper.runner import CodexExecError, CodexRunner, extract_last_message_from_jsonl
 
 
 def create_app(settings: CodexSettings | None = None) -> FastAPI:
@@ -122,6 +122,12 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
             )
 
         content = result.stdout.strip()
+        if settings.codex_json_output:
+            parsed = extract_last_message_from_jsonl(result.stdout)
+            if parsed is not None:
+                content = parsed.strip()
+            else:
+                log.warning("codex json output parse failed; returning raw stdout")
         log.info("codex exec complete")
 
         return ChatCompletionResponse(

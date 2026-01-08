@@ -18,6 +18,9 @@ class CodexSettings(BaseSettings):
     codex_sandbox: str | None = None
     codex_skip_git_check: bool = True
     codex_timeout_s: int = 900
+    codex_log_stdout: bool = False
+    codex_log_stderr: bool = False
+    codex_json_output: bool = False
 
     workspace_root: Path = Field(default_factory=lambda: Path("/workspaces"))
     shared_workspace: Path | None = Field(default_factory=lambda: Path("/shared"))

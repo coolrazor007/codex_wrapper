@@ -10,3 +10,4 @@ services:
     volumes:
       - ./.workspaces:/workspaces
       - ./.shared:/shared
+      - ./.codex:/root/.codex

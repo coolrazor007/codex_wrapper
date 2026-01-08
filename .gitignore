@@ -209,3 +209,8 @@ __marimo__/
 # Local workspace mounts
 .workspaces/
 .shared/
+
+# Codex
+.codex/*
+!.codex/AGENTS.md
+!.codex/config.toml

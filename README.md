@@ -90,6 +90,9 @@ All configuration is environment-driven. Settings are read with the `CODEX_WRAPP
 - `CODEX_WRAPPER_CODEX_SANDBOX` (default: unset)
 - `CODEX_WRAPPER_CODEX_SKIP_GIT_CHECK` (default: `true`)
 - `CODEX_WRAPPER_CODEX_TIMEOUT_S` (default: `900`)
+- `CODEX_WRAPPER_CODEX_LOG_STDOUT` (default: `false`)
+- `CODEX_WRAPPER_CODEX_LOG_STDERR` (default: `false`)
+- `CODEX_WRAPPER_CODEX_JSON_OUTPUT` (default: `false`)
 - `CODEX_WRAPPER_WORKSPACE_ROOT` (default: `/workspaces`)
 - `CODEX_WRAPPER_SHARED_WORKSPACE` (default: `/shared`)
 - `CODEX_WRAPPER_MAX_CONCURRENCY` (default: `1`)
@@ -102,6 +105,7 @@ All configuration is environment-driven. Settings are read with the `CODEX_WRAPP
 - Only text message content is supported.
 - Each request gets its own workspace under `WORKSPACE_ROOT/<trace_id>`.
 - The shared workspace is exposed via `--add-dir` when configured.
+- When `CODEX_WRAPPER_CODEX_JSON_OUTPUT=true`, Codex emits JSONL events on stdout and the wrapper extracts the final assistant message from the stream.
 - The server is single-flight (`MAX_CONCURRENCY=1`) for now.
 
 ## TODO

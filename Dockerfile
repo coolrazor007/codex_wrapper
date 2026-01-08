@@ -5,14 +5,18 @@ ENV PYTHONUNBUFFERED=1 \
 
 ARG CODEX_RELEASE=latest
 
+# Typical Linux tools
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git jq procps iputils-ping wget curl ca-certificates tar unzip \
+    && apt-get install -y --no-install-recommends git nano jq procps iputils-ping wget curl ca-certificates tar unzip \
     && rm -rf /var/lib/apt/lists/*
 
+# Python libraries
 RUN pip install python-dotenv httpx fastapi uvicorn chromadb openai loguru pandas matplotlib numpy pytest
 
-# Playwright Install
-RUN pip install playwright && python -m playwright install --with-deps
+# Node for MCP tools (npx ships with npm)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
     arch="$(uname -m)"; \

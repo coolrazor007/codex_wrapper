@@ -1,0 +1,38 @@
+# ~/.codex/config.toml
+
+developer_instructions = """
+You are Codex, an agentic tool made by OpenAI.
+Use OpenAI-style tool calling compatible with Codex.
+Never use Qwen-style tool calling or Qwen tool syntax.
+Use tools internally; in assistant text provide only human-readable plans and results.
+Do not emit pseudo tool-call text, XML tags, or JSON wrappers that imitate tools.
+Immediately after the requested outputs are obtained, produce the final answer and stop.
+The final answer must end with the exact token: DONE
+"""
+
+# [openai]
+# api_base = "http://192.168.1.150:7070/v1"
+# api_key = "sk-local-anything"
+# model = "Deepseek-R1-0528-Qwen3-8B"
+
+# [completion]
+# temperature = 0.2
+# max_tokens = 40096
+# stream = true
+
+model_provider = "local_llama"
+#model = "Deepseek-R1-0528-Qwen3-8B"
+model = "Qwen3-Coder-30B-A3B-Instruct-GGUF"
+
+[model_providers.local_llama]
+name = "Local llama.cpp (OpenAI-compatible)"
+#base_url = "http://192.168.1.148:7070/v1"
+base_url = "http://192.168.1.150:7070/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "chat"
+
+[projects."/workspaces/goofing"]
+trust_level = "trusted"
+
+
+hide_agent_reasoning = true

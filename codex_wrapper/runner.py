@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
+import threading
 from time import perf_counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +25,42 @@ class CodexExecError(RuntimeError):
     def __init__(self, message: str, result: ExecResult) -> None:
         super().__init__(message)
         self.result = result
+
+
+def extract_last_message_from_jsonl(jsonl: str) -> str | None:
+    message_item_types = {"agent_message", "assistant_message", "assistant"}
+    message_parts: dict[str, list[str]] = {}
+    last_message = None
+
+    for line in jsonl.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        item = event.get("item")
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        if item_type not in message_item_types:
+            continue
+        text = item.get("text")
+        if isinstance(text, str):
+            last_message = text
+            continue
+        if event.get("type") == "item.delta":
+            delta = event.get("delta")
+            if isinstance(delta, dict):
+                delta_text = delta.get("text") or delta.get("content")
+                if isinstance(delta_text, str):
+                    item_id = item.get("id") or "_"
+                    message_parts.setdefault(item_id, []).append(delta_text)
+                    last_message = "".join(message_parts[item_id])
+    return last_message
 
 
 class CodexRunner:
@@ -51,6 +90,10 @@ class CodexRunner:
 
         if self.settings.codex_sandbox:
             command.extend(["--sandbox", self.settings.codex_sandbox])
+
+        json_output = self.settings.codex_json_output
+        if json_output:
+            command.append("--json")
 
         if self.settings.openai_wire_api:
             provider_id = "codex-wrapper-openai"
@@ -98,19 +141,76 @@ class CodexRunner:
         if env:
             env_vars.update(env)
 
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+        raw_stdout = json_output
+        log_stdout = self.settings.codex_log_stdout and not raw_stdout
+        log_stderr = self.settings.codex_log_stderr
+
+        def drain_stream(stream, sink: list[str], stream_name: str, log_enabled: bool, raw_enabled: bool) -> None:
+            for line in iter(stream.readline, ""):
+                sink.append(line)
+                if raw_enabled:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                elif log_enabled:
+                    log.debug("codex exec {stream} {line}", stream=stream_name, line=line.rstrip("\r\n"))
+            stream.close()
+
         start = perf_counter()
-        completed = subprocess.run(
+        process = subprocess.Popen(
             command,
             text=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=env_vars,
-            timeout=self.settings.codex_timeout_s,
+            bufsize=1,
         )
+        threads: list[threading.Thread] = []
+        if process.stdout:
+            thread = threading.Thread(
+                target=drain_stream,
+                args=(process.stdout, stdout_lines, "stdout", log_stdout, raw_stdout),
+                daemon=True,
+            )
+            thread.start()
+            threads.append(thread)
+        if process.stderr:
+            thread = threading.Thread(
+                target=drain_stream,
+                args=(process.stderr, stderr_lines, "stderr", log_stderr, False),
+                daemon=True,
+            )
+            thread.start()
+            threads.append(thread)
+
+        try:
+            process.wait(timeout=self.settings.codex_timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait(timeout=5)
+            for thread in threads:
+                thread.join(timeout=1)
+            duration_ms = (perf_counter() - start) * 1000
+            result = ExecResult(
+                stdout="".join(stdout_lines),
+                stderr="".join(stderr_lines),
+                returncode=process.returncode if process.returncode is not None else -9,
+                command=command,
+            )
+            log.error(
+                "codex exec timed out duration_ms={duration_ms:.2f}",
+                duration_ms=duration_ms,
+            )
+            raise CodexExecError("codex exec timed out", result) from exc
+
+        for thread in threads:
+            thread.join()
         duration_ms = (perf_counter() - start) * 1000
         result = ExecResult(
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-            returncode=completed.returncode,
+            stdout="".join(stdout_lines),
+            stderr="".join(stderr_lines),
+            returncode=process.returncode if process.returncode is not None else 0,
             command=command,
         )
         log.debug(
@@ -120,6 +220,6 @@ class CodexRunner:
             stderr_chars=len(result.stderr),
             duration_ms=duration_ms,
         )
-        if completed.returncode != 0:
+        if result.returncode != 0:
             raise CodexExecError("codex exec failed", result)
         return result
