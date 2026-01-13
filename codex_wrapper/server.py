@@ -43,6 +43,50 @@ def format_sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
+def format_continue_prompt(prompt: str) -> str:
+    text = prompt.strip()
+    if not text:
+        text = "continue"
+    lowered = text.lower()
+    if lowered.startswith(("user:", "assistant:", "system:", "tool:")):
+        return text
+    return f"User: {text}"
+
+
+def assess_completion(content: str) -> tuple[bool, str]:
+    if not content:
+        return False, "empty"
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    if not lines:
+        return False, "empty"
+    last_line = lines[-1]
+    last_token = last_line.rstrip(".!").strip()
+    if last_token.upper() == "DONE":
+        return True, "done_token"
+    first_line = lines[0].lower()
+    if first_line.startswith(
+        (
+            "let me",
+            "now let me",
+            "i will",
+            "i'll",
+            "i need to",
+            "i am going to",
+            "i'm going to",
+            "next i will",
+            "next i'll",
+        )
+    ):
+        return False, "preamble"
+    if "<tool_call>" in content:
+        return False, "tool_call"
+    if last_line.endswith(":"):
+        return False, "trailing_colon"
+    if last_line.endswith("..."):
+        return False, "ellipsis"
+    return True, "heuristic_ok"
+
+
 def create_app(settings: CodexSettings | None = None) -> FastAPI:
     settings = settings or CodexSettings()
     configure_logging(settings.log_level, settings.log_json)
@@ -117,6 +161,17 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
             stream_logs = bool(request_body.stream)
             if request_body.stream:
                 log.debug("stream=true mapped to codex.stream_logs for SSE")
+        auto_continue = exec_options.auto_continue
+        if auto_continue is None:
+            auto_continue = settings.codex_auto_continue
+        max_continuations = exec_options.max_continuations
+        if max_continuations is None:
+            max_continuations = settings.codex_max_continuations
+        if max_continuations < 0:
+            raise HTTPException(status_code=400, detail="codex.max_continuations must be >= 0")
+        if auto_continue and not session_id:
+            raise HTTPException(status_code=400, detail="codex.auto_continue requires codex.session_id")
+        continue_prompt = format_continue_prompt(settings.codex_continue_prompt)
         settings.workspace_root.mkdir(parents=True, exist_ok=True)
         workspace_dir = resolve_workspace_dir(settings.workspace_root, trace_id, exec_options.workspace)
         workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -163,36 +218,77 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
                     loop.call_soon_threadsafe(queue.put_nowait, {"event": "log", "data": payload})
 
                 def run_sync() -> None:
+                    attempts = 0
+                    allowed_attempts = 1 + max_continuations if auto_continue else 1
+                    done_reason = "unknown"
+                    complete = False
+                    content = ""
+
                     try:
-                        result = runner.run(
-                            prompt,
-                            model=selected_model,
-                            cwd=workspace_dir,
-                            add_dirs=add_dirs,
-                            trace_id=trace_id,
-                            session_id=session_id,
-                            dangerously_bypass_approvals_and_sandbox=exec_options.dangerously_bypass_approvals_and_sandbox,
-                            skip_git_repo_check=exec_options.skip_git_repo_check,
-                            on_output=on_output,
-                        )
-                        content = result.stdout.strip()
-                        if settings.codex_json_output:
-                            parsed = extract_last_message_from_jsonl(result.stdout)
-                            if parsed is not None:
-                                content = parsed.strip()
-                            else:
-                                log.warning("codex json output parse failed; returning raw stdout")
-                        loop.call_soon_threadsafe(
-                            queue.put_nowait,
-                            {
-                                "event": "done",
-                                "data": {
-                                    "trace_id": trace_id,
-                                    "returncode": result.returncode,
-                                    "content": content,
+                        while True:
+                            attempts += 1
+                            run_prompt = prompt if attempts == 1 else continue_prompt
+                            if attempts > 1:
+                                loop.call_soon_threadsafe(
+                                    queue.put_nowait,
+                                    {
+                                        "event": "log",
+                                        "data": {
+                                            "trace_id": trace_id,
+                                            "stream": "server",
+                                            "line": f"auto-continue attempt {attempts}/{allowed_attempts}",
+                                        },
+                                    },
+                                )
+                            result = runner.run(
+                                run_prompt,
+                                model=selected_model,
+                                cwd=workspace_dir,
+                                add_dirs=add_dirs,
+                                trace_id=trace_id,
+                                session_id=session_id,
+                                dangerously_bypass_approvals_and_sandbox=exec_options.dangerously_bypass_approvals_and_sandbox,
+                                skip_git_repo_check=exec_options.skip_git_repo_check,
+                                on_output=on_output,
+                            )
+                            content = result.stdout.strip()
+                            if settings.codex_json_output:
+                                parsed = extract_last_message_from_jsonl(result.stdout)
+                                if parsed is not None:
+                                    content = parsed.strip()
+                                else:
+                                    log.warning("codex json output parse failed; returning raw stdout")
+                            complete, done_reason = assess_completion(content)
+                            if complete or attempts >= allowed_attempts:
+                                loop.call_soon_threadsafe(
+                                    queue.put_nowait,
+                                    {
+                                        "event": "done",
+                                        "data": {
+                                            "trace_id": trace_id,
+                                            "returncode": result.returncode,
+                                            "content": content,
+                                            "complete": complete,
+                                            "done_reason": done_reason,
+                                            "attempts": attempts,
+                                            "max_continuations": max_continuations,
+                                            "auto_continue": auto_continue,
+                                            "session_id": session_id,
+                                        },
+                                    },
+                                )
+                                break
+                            loop.call_soon_threadsafe(
+                                queue.put_nowait,
+                                {
+                                    "event": "log",
+                                    "data": {
+                                        "trace_id": trace_id,
+                                        "stream": "server",
+                                        "line": f"auto-continue: incomplete ({done_reason})",
+                                    },
                                 },
-                            },
-                        )
+                            )
                     except CodexExecError as exc:
                         loop.call_soon_threadsafe(
                             queue.put_nowait,
@@ -235,17 +331,42 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
 
         try:
             async with gate:
-                result = await asyncio.to_thread(
-                    runner.run,
-                    prompt,
-                    model=selected_model,
-                    cwd=workspace_dir,
-                    add_dirs=add_dirs,
-                    trace_id=trace_id,
-                    session_id=session_id,
-                    dangerously_bypass_approvals_and_sandbox=exec_options.dangerously_bypass_approvals_and_sandbox,
-                    skip_git_repo_check=exec_options.skip_git_repo_check,
-                )
+                attempts = 0
+                allowed_attempts = 1 + max_continuations if auto_continue else 1
+                complete = False
+                done_reason = "unknown"
+                content = ""
+                result = None
+                while True:
+                    attempts += 1
+                    run_prompt = prompt if attempts == 1 else continue_prompt
+                    result = await asyncio.to_thread(
+                        runner.run,
+                        run_prompt,
+                        model=selected_model,
+                        cwd=workspace_dir,
+                        add_dirs=add_dirs,
+                        trace_id=trace_id,
+                        session_id=session_id,
+                        dangerously_bypass_approvals_and_sandbox=exec_options.dangerously_bypass_approvals_and_sandbox,
+                        skip_git_repo_check=exec_options.skip_git_repo_check,
+                    )
+                    content = result.stdout.strip()
+                    if settings.codex_json_output:
+                        parsed = extract_last_message_from_jsonl(result.stdout)
+                        if parsed is not None:
+                            content = parsed.strip()
+                        else:
+                            log.warning("codex json output parse failed; returning raw stdout")
+                    complete, done_reason = assess_completion(content)
+                    if complete or attempts >= allowed_attempts:
+                        break
+                    log.debug(
+                        "auto-continue: incomplete reason={reason} attempt={attempt}/{allowed}",
+                        reason=done_reason,
+                        attempt=attempts,
+                        allowed=allowed_attempts,
+                    )
         except CodexExecError as exc:
             log.error("codex exec failed rc={rc} stderr={stderr}", rc=exc.result.returncode, stderr=exc.result.stderr)
             return JSONResponse(
@@ -259,14 +380,13 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
                 },
             )
 
-        content = result.stdout.strip()
-        if settings.codex_json_output:
-            parsed = extract_last_message_from_jsonl(result.stdout)
-            if parsed is not None:
-                content = parsed.strip()
-            else:
-                log.warning("codex json output parse failed; returning raw stdout")
-        log.info("codex exec complete")
+        finish_reason = "stop" if complete else "partial"
+        log.info(
+            "codex exec complete complete={complete} reason={reason} attempts={attempts}",
+            complete=complete,
+            reason=done_reason,
+            attempts=attempts,
+        )
 
         return ChatCompletionResponse(
             id=f"chatcmpl_{uuid4().hex}",
@@ -276,6 +396,7 @@ def create_app(settings: CodexSettings | None = None) -> FastAPI:
                 ChatCompletionChoice(
                     index=0,
                     message=ChatCompletionMessage(content=content),
+                    finish_reason=finish_reason,
                 )
             ],
         )

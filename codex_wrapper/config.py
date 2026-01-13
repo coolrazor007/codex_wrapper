@@ -21,6 +21,9 @@ class CodexSettings(BaseSettings):
     codex_log_stdout: bool = False
     codex_log_stderr: bool = False
     codex_json_output: bool = False
+    codex_auto_continue: bool = False
+    codex_max_continuations: int = 5
+    codex_continue_prompt: str = "continue"
 
     workspace_root: Path = Field(default_factory=lambda: Path("/workspaces"))
     shared_workspace: Path | None = Field(default_factory=lambda: Path("/shared"))

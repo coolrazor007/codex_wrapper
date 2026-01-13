@@ -19,6 +19,8 @@ class ChatMessage(BaseModel):
 class CodexExecOptions(BaseModel):
     session_id: str | None = None
     stream_logs: bool | None = None
+    auto_continue: bool | None = None
+    max_continuations: int | None = None
     dangerously_bypass_approvals_and_sandbox: bool | None = None
     skip_git_repo_check: bool | None = None
     workspace: str | None = None

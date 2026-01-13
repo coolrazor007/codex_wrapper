@@ -59,6 +59,8 @@ curl http://localhost:8000/v1/chat/completions \
 `workspace` is resolved under `CODEX_WRAPPER_WORKSPACE_ROOT` (absolute paths are allowed if they remain inside the root).
 `session_id` resumes a specific session and requires `workspace`; `--last` is not used to avoid cross-project resumes.
 `stream_logs` enables SSE streaming of Codex logs while it runs (if `stream=true` is set and `codex.stream_logs` is omitted, it maps to this behavior; it does not stream model tokens).
+`auto_continue` retries the session with a `continue` prompt until the response looks complete (or `max_continuations` is reached); it requires `session_id` and uses `CODEX_WRAPPER_CODEX_CONTINUE_PROMPT`.
+`max_continuations` controls how many additional retries are attempted when `auto_continue` is enabled.
 
 Example (SSE logs to curl):
 
@@ -66,6 +68,7 @@ Example (SSE logs to curl):
 curl -N http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
+    "stream": true,
     "messages":[{"role":"user","content":"Explain this repo."}],
     "codex":{
       "workspace":"project-alpha",
@@ -129,6 +132,9 @@ All configuration is environment-driven. Settings are read with the `CODEX_WRAPP
 - `CODEX_WRAPPER_CODEX_LOG_STDOUT` (default: `false`)
 - `CODEX_WRAPPER_CODEX_LOG_STDERR` (default: `false`)
 - `CODEX_WRAPPER_CODEX_JSON_OUTPUT` (default: `false`)
+- `CODEX_WRAPPER_CODEX_AUTO_CONTINUE` (default: `false`)
+- `CODEX_WRAPPER_CODEX_MAX_CONTINUATIONS` (default: `5`)
+- `CODEX_WRAPPER_CODEX_CONTINUE_PROMPT` (default: `continue`)
 - `CODEX_WRAPPER_WORKSPACE_ROOT` (default: `/workspaces`)
 - `CODEX_WRAPPER_SHARED_WORKSPACE` (default: `/shared`)
 - `CODEX_WRAPPER_MAX_CONCURRENCY` (default: `1`)
@@ -143,11 +149,12 @@ All configuration is environment-driven. Settings are read with the `CODEX_WRAPP
 - Resume support uses `codex.session_id` + `codex.workspace` (no `--last`).
 - The shared workspace is exposed via `--add-dir` when configured.
 - When `CODEX_WRAPPER_CODEX_JSON_OUTPUT=true`, Codex emits JSONL events on stdout and the wrapper extracts the final assistant message from the stream.
+- For non-stream responses, `finish_reason` is `stop` if the output looks complete or `partial` when the wrapper expects a continuation.
+- For SSE, the `done` event includes `complete`, `done_reason`, `attempts`, `max_continuations`, `auto_continue`, and `session_id`; a final `DONE` line is treated as complete.
 - The server is single-flight (`MAX_CONCURRENCY=1`) for now.
 
 ## TODO
 
 - Add auth for the container endpoint.
 - Add concurrency controls beyond single-flight.
-- Add streaming support for `/v1/chat/completions`.
-- Add session/resume support across requests.
+- Add token streaming support for `/v1/chat/completions` (SSE log streaming already exists).
