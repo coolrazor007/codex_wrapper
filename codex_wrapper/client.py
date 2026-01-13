@@ -24,9 +24,20 @@ class CodexClient:
         model: str | None = None,
         cwd: Path | None = None,
         add_dirs: list[Path] | None = None,
+        session_id: str | None = None,
+        dangerously_bypass_approvals_and_sandbox: bool | None = None,
+        skip_git_repo_check: bool | None = None,
     ) -> ChatCompletionResponse:
         prompt = messages_to_prompt(messages)
-        result = self.runner.run(prompt, model=model, cwd=cwd, add_dirs=add_dirs)
+        result = self.runner.run(
+            prompt,
+            model=model,
+            cwd=cwd,
+            add_dirs=add_dirs,
+            session_id=session_id,
+            dangerously_bypass_approvals_and_sandbox=dangerously_bypass_approvals_and_sandbox,
+            skip_git_repo_check=skip_git_repo_check,
+        )
         content = result.stdout.strip()
         if self.settings.codex_json_output:
             parsed = extract_last_message_from_jsonl(result.stdout)

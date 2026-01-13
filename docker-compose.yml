@@ -10,4 +10,5 @@ services:
     volumes:
       - ./.workspaces:/workspaces
       - ./.shared:/shared
-      - ./.codex:/root/.codex
+      - ./.CODEX_container:/root/.codex
+      - "${HOME}/.vibemem:/root/vibemem"

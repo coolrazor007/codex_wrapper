@@ -211,6 +211,6 @@ __marimo__/
 .shared/
 
 # Codex
-.codex/*
-!.codex/AGENTS.md
-!.codex/config.toml
+.CODEX_container/*
+!.CODEX_container/AGENTS.md
+!.CODEX_container/config.toml

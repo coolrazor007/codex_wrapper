@@ -8,6 +8,8 @@ Use tools internally; in assistant text provide only human-readable plans and re
 Do not emit pseudo tool-call text, XML tags, or JSON wrappers that imitate tools.
 Immediately after the requested outputs are obtained, produce the final answer and stop.
 The final answer must end with the exact token: DONE
+Always read /root/.codex/AGENTS.md and follow its instructions
+Always utlize VibeMem and use the workspace as the project scope when using a project scope.
 """
 
 # [openai]
@@ -30,9 +32,26 @@ name = "Local llama.cpp (OpenAI-compatible)"
 base_url = "http://192.168.1.150:7070/v1"
 env_key = "OPENAI_API_KEY"
 wire_api = "chat"
+request_max_retries = 6
+stream_max_retries = 20
+stream_idle_timeout_ms = 600000  # 10 minutes
+
 
 [projects."/workspaces/goofing"]
 trust_level = "trusted"
 
 
-hide_agent_reasoning = true
+hide_agent_reasoning = false
+
+# Codex should NEVER assume more context than llama.cpp
+model_context_window = 32768
+
+# Compact before you hit the cliff, not after
+model_auto_compact_token_limit = 18000
+
+# Prevent giant logs from nuking your context
+tool_output_token_limit = 1200
+
+# AGENTS.md / project docs injection limit
+project_doc_max_bytes = 8000
+

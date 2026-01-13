@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from time import perf_counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,10 +77,17 @@ class CodexRunner:
         add_dirs: list[Path] | None = None,
         env: dict[str, str] | None = None,
         trace_id: str | None = None,
+        session_id: str | None = None,
+        dangerously_bypass_approvals_and_sandbox: bool | None = None,
+        skip_git_repo_check: bool | None = None,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> ExecResult:
         log = logger.bind(trace_id=trace_id) if trace_id else logger
         prompt_chars = len(prompt)
         command = [self.settings.codex_bin, "exec"]
+
+        if session_id:
+            command.append("resume")
 
         selected_model = model or self.settings.codex_model
         if selected_model:
@@ -114,15 +122,21 @@ class CodexRunner:
             if env_key:
                 command.extend(["--config", f'model_providers.{provider_id}.env_key="{env_key}"'])
 
-        if self.settings.codex_skip_git_check:
+        if dangerously_bypass_approvals_and_sandbox:
+            command.append("--dangerously-bypass-approvals-and-sandbox")
+
+        should_skip_git_check = (
+            self.settings.codex_skip_git_check if skip_git_repo_check is None else skip_git_repo_check
+        )
+        if should_skip_git_check:
             command.append("--skip-git-repo-check")
 
-        if cwd:
-            command.extend(["--cd", str(cwd)])
-
-        if add_dirs:
+        if add_dirs and not session_id:
             for path in add_dirs:
                 command.extend(["--add-dir", str(path)])
+
+        if session_id:
+            command.append(session_id)
 
         command.append(prompt)
         log.debug(
@@ -140,6 +154,8 @@ class CodexRunner:
             env_vars["OPENAI_BASE_URL"] = self.settings.openai_base_url
         if env:
             env_vars.update(env)
+        if "OPENAI_API_KEY" not in env_vars and "CODEX_API_KEY" not in env_vars:
+            env_vars["OPENAI_API_KEY"] = "codex-wrapper-placeholder"
 
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []
@@ -150,6 +166,8 @@ class CodexRunner:
         def drain_stream(stream, sink: list[str], stream_name: str, log_enabled: bool, raw_enabled: bool) -> None:
             for line in iter(stream.readline, ""):
                 sink.append(line)
+                if on_output:
+                    on_output(stream_name, line)
                 if raw_enabled:
                     sys.stdout.write(line)
                     sys.stdout.flush()
@@ -165,6 +183,7 @@ class CodexRunner:
             stderr=subprocess.PIPE,
             env=env_vars,
             bufsize=1,
+            cwd=str(cwd) if cwd else None,
         )
         threads: list[threading.Thread] = []
         if process.stdout:

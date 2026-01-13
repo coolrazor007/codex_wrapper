@@ -38,6 +38,42 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model":"gpt-5.1-codex","messages":[{"role":"user","content":"Explain this repo."}]}'
 ```
 
+### Request-level Codex options
+
+You can pass a `codex` object to control `codex exec` flags and workspace selection:
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages":[{"role":"user","content":"Please continue where you left off."}],
+    "codex":{
+      "session_id":"019bb479-2e64-7923-be9a-3c29242a3055",
+      "dangerously_bypass_approvals_and_sandbox":true,
+      "skip_git_repo_check":true,
+      "workspace":"project-alpha"
+    }
+  }'
+```
+
+`workspace` is resolved under `CODEX_WRAPPER_WORKSPACE_ROOT` (absolute paths are allowed if they remain inside the root).
+`session_id` resumes a specific session and requires `workspace`; `--last` is not used to avoid cross-project resumes.
+`stream_logs` enables SSE streaming of Codex logs while it runs (if `stream=true` is set and `codex.stream_logs` is omitted, it maps to this behavior; it does not stream model tokens).
+
+Example (SSE logs to curl):
+
+```bash
+curl -N http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages":[{"role":"user","content":"Explain this repo."}],
+    "codex":{
+      "workspace":"project-alpha",
+      "stream_logs":true
+    }
+  }'
+```
+
 ## Docker
 
 ```bash
@@ -103,7 +139,8 @@ All configuration is environment-driven. Settings are read with the `CODEX_WRAPP
 
 - Only `/v1/chat/completions` is implemented.
 - Only text message content is supported.
-- Each request gets its own workspace under `WORKSPACE_ROOT/<trace_id>`.
+- Each request gets its own workspace under `WORKSPACE_ROOT/<trace_id>` unless `codex.workspace` is provided.
+- Resume support uses `codex.session_id` + `codex.workspace` (no `--last`).
 - The shared workspace is exposed via `--add-dir` when configured.
 - When `CODEX_WRAPPER_CODEX_JSON_OUTPUT=true`, Codex emits JSONL events on stdout and the wrapper extracts the final assistant message from the stream.
 - The server is single-flight (`MAX_CONCURRENCY=1`) for now.

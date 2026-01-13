@@ -16,6 +16,14 @@ class ChatMessage(BaseModel):
     name: str | None = None
 
 
+class CodexExecOptions(BaseModel):
+    session_id: str | None = None
+    stream_logs: bool | None = None
+    dangerously_bypass_approvals_and_sandbox: bool | None = None
+    skip_git_repo_check: bool | None = None
+    workspace: str | None = None
+
+
 class ChatCompletionRequest(BaseModel):
     model: str | None = None
     messages: list[ChatMessage]
@@ -24,6 +32,7 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int | None = None
     user: str | None = None
     metadata: dict[str, str] | None = None
+    codex: CodexExecOptions | None = None
 
 
 class ChatCompletionMessage(BaseModel):
